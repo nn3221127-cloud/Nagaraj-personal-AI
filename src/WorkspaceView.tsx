@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Cloud, Search, Mail, FileText, Loader2, ArrowLeft, RefreshCw, Send, MessageSquare } from 'lucide-react';
+import { Cloud, Search, Mail, FileText, Loader2, ArrowLeft, RefreshCw, Send, MessageSquare, Presentation, Video, Trash2, Calendar, BookOpen } from 'lucide-react';
 import { initAuth, googleSignIn, getAccessToken, logout } from './firebase';
 
 export default function WorkspaceView({ onBack }: { onBack: () => void }) {
@@ -9,11 +9,15 @@ export default function WorkspaceView({ onBack }: { onBack: () => void }) {
   const [user, setUser] = useState<any | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   
-  const [activeTab, setActiveTab] = useState<'docs' | 'gmail' | 'chat'>('docs');
+  const [activeTab, setActiveTab] = useState<'docs' | 'gmail' | 'chat' | 'slides' | 'meet' | 'classroom'>('classroom');
   
   // Docs state
   const [docs, setDocs] = useState<any[]>([]);
   const [isDocsLoading, setIsDocsLoading] = useState(false);
+
+  // Slides state
+  const [slides, setSlides] = useState<any[]>([]);
+  const [isSlidesLoading, setIsSlidesLoading] = useState(false);
   
   // Gmail state
   const [emails, setEmails] = useState<any[]>([]);
@@ -31,6 +35,26 @@ export default function WorkspaceView({ onBack }: { onBack: () => void }) {
   const [isMessagesLoading, setIsMessagesLoading] = useState(false);
   const [chatMessage, setChatMessage] = useState('');
   const [isSendingChat, setIsSendingChat] = useState(false);
+
+  // Meet state
+  const [meetSpaces, setMeetSpaces] = useState<any[]>(() => {
+    try {
+      const saved = localStorage.getItem('nagaraj_meet_spaces');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isMeetCreating, setIsMeetCreating] = useState(false);
+  const [meetAccessType, setMeetAccessType] = useState<'OPEN' | 'TRUSTED' | 'RESTRICTED'>('OPEN');
+  const [meetingSubject, setMeetingSubject] = useState('');
+
+  // Classroom state
+  const [courses, setCourses] = useState<any[]>([]);
+  const [isCoursesLoading, setIsCoursesLoading] = useState(false);
+  const [selectedCourse, setSelectedCourse] = useState<any | null>(null);
+  const [coursework, setCoursework] = useState<any[]>([]);
+  const [isCourseworkLoading, setIsCourseworkLoading] = useState(false);
 
   useEffect(() => {
     initAuth(
@@ -52,8 +76,102 @@ export default function WorkspaceView({ onBack }: { onBack: () => void }) {
       if (activeTab === 'docs') loadDocs();
       else if (activeTab === 'gmail') loadEmails();
       else if (activeTab === 'chat') loadSpaces();
+      else if (activeTab === 'slides') loadSlides();
+      else if (activeTab === 'classroom') loadCourses();
     }
   }, [activeTab, token]);
+
+  const loadCourses = async () => {
+    if (!token) return;
+    setIsCoursesLoading(true);
+    try {
+      const res = await fetch('https://classroom.googleapis.com/v1/courses?studentId=me&courseStates=ACTIVE', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.courses) {
+        setCourses(data.courses);
+      } else {
+        setCourses([]);
+      }
+    } catch (error) {
+      console.error('Error loading courses:', error);
+    } finally {
+      setIsCoursesLoading(false);
+    }
+  };
+
+  const loadCoursework = async (courseId: string) => {
+    if (!token) return;
+    setIsCourseworkLoading(true);
+    try {
+      const res = await fetch(`https://classroom.googleapis.com/v1/courses/${courseId}/courseWork`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.courseWork) {
+        setCoursework(data.courseWork);
+      } else {
+        setCoursework([]);
+      }
+    } catch (error) {
+      console.error('Error loading coursework:', error);
+    } finally {
+      setIsCourseworkLoading(false);
+    }
+  };
+
+  const createMeetSpace = async () => {
+    if (!token) return;
+    setIsMeetCreating(true);
+    try {
+      const body = {
+        config: {
+          accessType: meetAccessType
+        }
+      };
+      
+      const res = await fetch('https://meet.googleapis.com/v1/spaces', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+      });
+      
+      const data = await res.json();
+      if (data.name) {
+        // Successful creation. Format code and uri cleanly.
+        const newSpace = {
+          id: data.name,
+          meetingUri: data.meetingUri,
+          meetingCode: data.meetingCode,
+          accessType: data.config?.accessType || meetAccessType,
+          subject: meetingSubject.trim() || 'Study Discussion Space',
+          createdAt: new Date().toISOString()
+        };
+        const updated = [newSpace, ...meetSpaces];
+        setMeetSpaces(updated);
+        localStorage.setItem('nagaraj_meet_spaces', JSON.stringify(updated));
+        setMeetingSubject('');
+      } else {
+        console.error('Unhandled response:', data);
+        alert('Failed to create space. Please verify account permissions and try again.');
+      }
+    } catch (error) {
+      console.error('Error creating Meet space:', error);
+      alert('Error connecting to Google Meet API.');
+    } finally {
+      setIsMeetCreating(false);
+    }
+  };
+
+  const deleteLocalMeetSpace = (id: string) => {
+    const updated = meetSpaces.filter(s => s.id !== id);
+    setMeetSpaces(updated);
+    localStorage.setItem('nagaraj_meet_spaces', JSON.stringify(updated));
+  };
 
   const handleLogin = async () => {
     setIsLoggingIn(true);
@@ -64,8 +182,10 @@ export default function WorkspaceView({ onBack }: { onBack: () => void }) {
         setUser(result.user);
         setNeedsAuth(false);
       }
-    } catch (err) {
-      console.error('Login failed:', err);
+    } catch (err: any) {
+      if (err?.code !== 'auth/popup-closed-by-user' && !err?.message?.includes('INTERNAL ASSERTION FAILED')) {
+        console.error('Login failed:', err);
+      }
     } finally {
       setIsLoggingIn(false);
     }
@@ -87,6 +207,25 @@ export default function WorkspaceView({ onBack }: { onBack: () => void }) {
       console.error('Error loading docs:', error);
     } finally {
       setIsDocsLoading(false);
+    }
+  };
+
+  const loadSlides = async () => {
+    if (!token) return;
+    setIsSlidesLoading(true);
+    try {
+      // Load recent slides
+      const res = await fetch('https://www.googleapis.com/drive/v3/files?q=mimeType="application/vnd.google-apps.presentation"&orderBy=modifiedTime desc&pageSize=10', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.files) {
+        setSlides(data.files);
+      }
+    } catch (error) {
+      console.error('Error loading slides:', error);
+    } finally {
+      setIsSlidesLoading(false);
     }
   };
 
@@ -249,6 +388,9 @@ export default function WorkspaceView({ onBack }: { onBack: () => void }) {
             )}
             <span style={{ fontFamily: 'Roboto, arial, sans-serif', fontSize: '14px', fontWeight: 500, color: '#3c4043' }}>Sign in with Google</span>
           </button>
+          <div className="mt-4 text-xs text-slate-400">
+            If the login popup immediately closes, try opening this app in a new tab.
+          </div>
         </div>
       ) : (
         <div className="space-y-6">
@@ -270,29 +412,305 @@ export default function WorkspaceView({ onBack }: { onBack: () => void }) {
             </button>
           </div>
 
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-4">
+            <button 
+              onClick={() => setActiveTab('classroom')}
+              className={`flex-auto flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'classroom' ? 'bg-cyan-50 text-cyan-700 border-cyan-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
+            >
+              <BookOpen size={20} />
+              Classroom
+            </button>
+            <button 
+              onClick={() => setActiveTab('meet')}
+              className={`flex-auto flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'meet' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
+            >
+              <Video size={20} />
+              Google Meet
+            </button>
+            <button 
+              onClick={() => setActiveTab('slides')}
+              className={`flex-auto flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'slides' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
+            >
+              <Presentation size={20} />
+              Google Slides
+            </button>
             <button 
               onClick={() => setActiveTab('docs')}
-              className={`flex-1 flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'docs' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
+              className={`flex-auto flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'docs' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
             >
               <FileText size={20} />
-              Google Docs (Study Notes)
+              Google Docs
             </button>
             <button 
               onClick={() => setActiveTab('gmail')}
-              className={`flex-1 flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'gmail' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
+              className={`flex-auto flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'gmail' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
             >
               <Mail size={20} />
-              Gmail (Ask & Connect)
+              Gmail
             </button>
             <button 
               onClick={() => setActiveTab('chat')}
-              className={`flex-1 flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'chat' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
+              className={`flex-auto flex items-center justify-center gap-2 py-4 rounded-2xl font-bold transition-all border ${activeTab === 'chat' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-white text-slate-600 border-slate-100 hover:border-slate-300'}`}
             >
               <MessageSquare size={20} />
               Google Chat
             </button>
           </div>
+
+          {activeTab === 'meet' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {/* Creator Card */}
+              <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 md:col-span-1">
+                <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2 mb-6">
+                  <Video className="text-indigo-500" />
+                  New Meeting
+                </h3>
+                
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Study Theme / Topic</label>
+                    <input 
+                      type="text" 
+                      value={meetingSubject}
+                      onChange={(e) => setMeetingSubject(e.target.value)}
+                      placeholder="e.g. Physics Chapter 1 Prep"
+                      className="w-full p-3 bg-slate-50 rounded-xl border-dashed border-2 border-slate-200 focus:border-indigo-400 focus:bg-white outline-none transition-all text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Access Control Policy</label>
+                    <select
+                      value={meetAccessType}
+                      onChange={(e: any) => setMeetAccessType(e.target.value)}
+                      className="w-full p-3 bg-slate-50 rounded-xl border-none text-sm focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="OPEN">OPEN (Anyone can join directly)</option>
+                      <option value="TRUSTED">TRUSTED (Organization / Invited members)</option>
+                      <option value="RESTRICTED">RESTRICTED (Only explicit invitees)</option>
+                    </select>
+                    <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
+                      Configures the Google Meet space moderation. Guests may need to ask for permission to join depending on the options.
+                    </p>
+                  </div>
+                  <button 
+                    onClick={createMeetSpace}
+                    disabled={isMeetCreating}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    {isMeetCreating ? <Loader2 className="animate-spin" size={18} /> : <Video size={18} />}
+                    {isMeetCreating ? 'Creating Space...' : 'Create Meet Space'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Created/Recent list */}
+              <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 md:col-span-2">
+                <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2 mb-6">
+                  <Calendar className="text-indigo-400" />
+                  Your Live Study Rooms
+                </h3>
+
+                {meetSpaces.length > 0 ? (
+                  <div className="space-y-4">
+                    {meetSpaces.map((space) => (
+                      <div 
+                        key={space.id} 
+                        className="p-5 bg-slate-50 rounded-2xl border border-slate-100 hover:border-indigo-150 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1">
+                          <p className="font-bold text-slate-800 text-base">{space.subject}</p>
+                          <div className="flex flex-wrap gap-2 items-center text-xs">
+                            <span className="bg-indigo-100 text-indigo-700 font-bold px-2 py-0.5 rounded-full uppercase tracking-wider text-[10px]">
+                              Code: {space.meetingCode}
+                            </span>
+                            <span className="bg-emerald-100 text-emerald-800 font-medium px-2 py-0.5 rounded-full text-[10px]">
+                              {space.accessType} Access
+                            </span>
+                            <span className="text-slate-400 font-medium">
+                              Created {new Date(space.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <a 
+                            href={space.meetingUri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition-all shadow-sm flex items-center gap-1.5"
+                          >
+                            Join Call ↗
+                          </a>
+                          <button 
+                            onClick={() => deleteLocalMeetSpace(space.id)}
+                            className="p-2.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all"
+                            title="Delete Room"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="py-16 text-center text-slate-400 flex flex-col items-center justify-center">
+                    <Video size={48} className="text-slate-200 mb-3" />
+                    <p className="font-semibold text-slate-500 text-base">No live rooms created yet</p>
+                    <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                      Use the creator tool on the left to set up a real Google Meet space instantly! This link is shareable with peers.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'classroom' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 h-[500px]">
+              <div className="bg-white p-4 rounded-3xl shadow-sm border border-slate-100 flex flex-col md:col-span-1">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2">
+                    <BookOpen size={18} className="text-cyan-500" />
+                    Courses
+                  </h3>
+                  <button onClick={loadCourses} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-full transition-colors">
+                    <RefreshCw size={16} className={isCoursesLoading ? 'animate-spin' : ''} />
+                  </button>
+                </div>
+                <div className="flex-1 overflow-y-auto space-y-2">
+                  {isCoursesLoading ? (
+                     <div className="py-8 flex justify-center">
+                       <Loader2 className="animate-spin text-cyan-500" size={24} />
+                     </div>
+                  ) : courses.length > 0 ? (
+                    courses.map((course: any) => (
+                      <button 
+                        key={course.id}
+                        onClick={() => {
+                          setSelectedCourse(course);
+                          loadCoursework(course.id);
+                        }}
+                        className={`w-full text-left p-3 rounded-xl transition-all ${selectedCourse?.id === course.id ? 'bg-cyan-50 border-cyan-200 text-cyan-800 border' : 'hover:bg-slate-50 border border-transparent text-slate-700'}`}
+                      >
+                        <div className="font-bold truncate text-sm">{course.name}</div>
+                        <div className="text-xs text-slate-500 truncate">{course.section || 'General'}</div>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="text-sm text-slate-400 text-center py-4">No active courses found.</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-3xl shadow-sm border border-slate-100 flex flex-col md:col-span-2 overflow-hidden">
+                {selectedCourse ? (
+                  <>
+                    <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                      <div>
+                        <h3 className="font-bold text-slate-800">{selectedCourse.name}</h3>
+                        <p className="text-xs text-slate-500">{selectedCourse.section}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <a 
+                          href={selectedCourse.alternateLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm"
+                        >
+                          Open in Classroom ↗
+                        </a>
+                        <button onClick={() => loadCoursework(selectedCourse.id)} className="p-2 text-slate-400 hover:text-cyan-600 rounded-full transition-colors">
+                          <RefreshCw size={16} className={isCourseworkLoading ? 'animate-spin' : ''} />
+                        </button>
+                      </div>
+                    </div>
+                    
+                    <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4 bg-white">
+                      {isCourseworkLoading ? (
+                        <div className="flex flex-1 justify-center items-center">
+                          <Loader2 className="animate-spin text-cyan-500" size={32} />
+                        </div>
+                      ) : coursework.length > 0 ? (
+                        <div className="flex flex-col gap-3">
+                          {coursework.map((work: any) => (
+                            <a 
+                              key={work.id}
+                              href={work.alternateLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-4 rounded-2xl border border-slate-100 hover:border-cyan-200 bg-slate-50 hover:bg-cyan-50/30 transition-colors block"
+                            >
+                              <div className="flex justify-between items-start mb-2">
+                                <h4 className="font-bold text-slate-800 text-sm">{work.title}</h4>
+                                {work.dueDate && (
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600 bg-orange-100 px-2 py-0.5 rounded-sm">
+                                    Due: {work.dueDate.month}/{work.dueDate.day}
+                                  </span>
+                                )}
+                              </div>
+                              {work.description && (
+                                <p className="text-xs text-slate-500 line-clamp-2 mt-1">{work.description}</p>
+                              )}
+                            </a>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex flex-1 items-center justify-center text-slate-400">
+                          No coursework available.
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-1 flex-col items-center justify-center text-slate-400 p-8 text-center">
+                    <BookOpen size={48} className="text-slate-200 mb-4" />
+                    <p className="font-medium text-slate-600">No Course Selected</p>
+                    <p className="text-sm mt-2">Select a course to view assignments and materials.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'slides' && (
+            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2">
+                  <Presentation className="text-amber-500" />
+                  Your Slide Decks
+                </h3>
+                <button onClick={loadSlides} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-full transition-colors">
+                  <RefreshCw size={18} className={isSlidesLoading ? 'animate-spin' : ''} />
+                </button>
+              </div>
+              
+              {isSlidesLoading ? (
+                <div className="py-12 flex justify-center">
+                  <Loader2 className="animate-spin text-amber-500" size={32} />
+                </div>
+              ) : slides.length > 0 ? (
+                <div className="space-y-3">
+                  {slides.map((slide: any) => (
+                    <a 
+                      key={slide.id}
+                      href={`https://docs.google.com/presentation/d/${slide.id}/edit`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between p-4 bg-slate-50 rounded-xl hover:bg-amber-50 transition-colors border border-transparent hover:border-amber-100"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Presentation size={20} className="text-amber-500" />
+                        <span className="font-medium text-slate-700">{slide.name}</span>
+                      </div>
+                      <span className="text-xs text-slate-400 font-medium">Open ↗</span>
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-slate-500 text-center py-8">No slides found.</p>
+              )}
+            </div>
+          )}
 
           {activeTab === 'docs' && (
             <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">

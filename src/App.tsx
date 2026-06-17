@@ -16,6 +16,7 @@ import {
   Calculator, 
   FileText, 
   CheckCircle2, 
+  PenTool,
   ArrowLeft,
   Loader2,
   Sparkles,
@@ -50,7 +51,9 @@ import {
   Beaker,
   Dna,
   Cloud,
-  Mail
+  Mail,
+  ChevronLeft,
+  RefreshCw
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI, ThinkingLevel, Modality } from "@google/genai";
@@ -68,7 +71,12 @@ import {
   Area,
   BarChart,
   Bar,
-  Cell
+  Cell,
+  Radar,
+  RadarChart,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis
 } from 'recharts';
 import { ACADEMIC_MEMORY, DISPLAY_ONLY_DATA, NAGARAJ_SYSTEM_PROMPT } from './constants';
 import WorkspaceView from './WorkspaceView';
@@ -125,6 +133,23 @@ const BadgeIcon = ({ name, size = 16 }: { name: string, size?: number }) => {
   }
 };
 
+const getErrorMessage = (error: any): string => {
+  const msg = error?.message || String(error);
+  if (msg.includes('429') || msg.includes('exceeded your current quota') || msg.includes('RESOURCE_EXHAUSTED')) {
+    return "API Quota Exceeded. Please check your Gemini API plan or try again later.";
+  }
+  return "I encountered an error. Please try again.";
+};
+
+const logError = (context: string, error: any) => {
+  const msg = error?.message || String(error);
+  if (msg.includes('429') || msg.includes('exceeded your current quota') || msg.includes('RESOURCE_EXHAUSTED')) {
+    console.warn(`[Quota Exceeded] ${context}:`, msg);
+  } else {
+    console.error(context + ":", error);
+  }
+};
+
 interface SubjectProgress {
   [subjectName: string]: { completedTopics: string[] };
 }
@@ -139,6 +164,12 @@ interface StudentProfile {
   totalQuizzes: number;
   totalLessons: number;
   subjectProgress: SubjectProgress;
+  dailyHabits?: {
+    date: string;
+    reading: boolean;
+    problemSolving: boolean;
+    notes: boolean;
+  };
 }
 
 interface QuizQuestion {
@@ -196,8 +227,8 @@ const MathSolver = ({ onBack }: { onBack: () => void }) => {
         setSolution(fullText);
       }
     } catch (error) {
-      console.error("Math Solver Error:", error);
-      setSolution("I encountered an error while trying to solve the problem. Please try again.");
+      logError("Math Solver Error", error);
+      setSolution(getErrorMessage(error));
     } finally {
       setIsLoading(false);
     }
@@ -437,6 +468,7 @@ export default function App() {
   const [isStudyMode, setIsStudyMode] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [prefetchedData, setPrefetchedData] = useState<Map<string, any>>(new Map());
+  const [isProgressOpen, setIsProgressOpen] = useState(false);
   const [profile, setProfile] = useState<StudentProfile>(() => {
     const saved = localStorage.getItem('nagaraj_student_profile');
     if (saved) {
@@ -519,6 +551,26 @@ export default function App() {
     });
   };
 
+  const toggleHabit = (habitKey: 'reading' | 'problemSolving' | 'notes') => {
+    const today = new Date().toISOString().split('T')[0];
+    
+    setProfile(prev => {
+      const isDifferentDay = !prev.dailyHabits || prev.dailyHabits.date !== today;
+      const currentHabits = isDifferentDay 
+        ? { date: today, reading: false, problemSolving: false, notes: false } 
+        : { ...(prev.dailyHabits || { date: today, reading: false, problemSolving: false, notes: false }) };
+      
+      const wasCompleted = currentHabits[habitKey];
+      currentHabits[habitKey] = !wasCompleted;
+      
+      if (!wasCompleted) {
+        setTimeout(() => addPoints(10, `Completed daily habit: ${habitKey}`), 0);
+      }
+      
+      return { ...prev, dailyHabits: currentHabits };
+    });
+  };
+
   const recordLessonCompletion = () => {
     setProfile(prev => ({ ...prev, totalLessons: prev.totalLessons + 1 }));
     addPoints(50, 'Completed a lesson');
@@ -586,7 +638,7 @@ export default function App() {
       const data = JSON.parse(response.text);
       setVideoScript(data);
     } catch (error) {
-      console.error("Video Gen Error:", error);
+      logError("Video Gen Error", error);
     } finally {
       setIsVideoLoading(false);
     }
@@ -699,24 +751,24 @@ export default function App() {
             URL.revokeObjectURL(url);
           };
           audio.onerror = (e) => {
-            console.error("Audio element error:", e);
+            logError("Audio element error", e);
             setIsSpeaking(false);
             useBrowserTTS();
           };
           
           audio.play().catch(e => {
-            console.error("Audio play error:", e);
+            logError("Audio play error", e);
             useBrowserTTS();
           });
         } catch (e) {
-          console.error("Audio creation error:", e);
+          logError("Audio creation error", e);
           useBrowserTTS();
         }
       } else {
         useBrowserTTS();
       }
     } catch (error) {
-      console.error("TTS Error:", error);
+      logError("TTS Error", error);
       useBrowserTTS();
     }
   };
@@ -1004,8 +1056,8 @@ export default function App() {
         setTopicExample(finalExample);
       }
     } catch (error: any) {
-      console.error("Gemini Error:", error);
-      setExplanation("Failed to load explanation. Please try again.");
+      logError("Gemini Error", error);
+      setExplanation(getErrorMessage(error));
     } finally {
       setIsLoading(false);
     }
@@ -1043,7 +1095,7 @@ export default function App() {
       const data = JSON.parse(response.text || "[]");
       setQuizQuestions(data);
     } catch (error) {
-      console.error("Quiz Generation Error:", error);
+      logError("Quiz Generation Error", error);
       setQuizQuestions([]);
     } finally {
       setIsQuizLoading(false);
@@ -1265,8 +1317,8 @@ export default function App() {
         }]);
       }
     } catch (error) {
-      console.error("Assistant Chat Error:", error);
-      setChatMessages(prev => [...prev, { role: 'model', text: "I'm sorry, I encountered an error. Could you please try asking again?" }]);
+      logError("Assistant Chat Error", error);
+      setChatMessages(prev => [...prev, { role: 'model', text: getErrorMessage(error) }]);
     } finally {
       setIsAssistantChatLoading(false);
     }
@@ -1419,6 +1471,12 @@ export default function App() {
                     label="Performance" 
                     active={view === 'performance'} 
                     onClick={() => setView('performance')} 
+                  />
+                  <SidebarItem 
+                    icon={<Target size={18} />} 
+                    label="Progress View" 
+                    active={isProgressOpen} 
+                    onClick={() => setIsProgressOpen(true)} 
                   />
                   <SidebarItem 
                     icon={<User size={18} />} 
@@ -2178,6 +2236,50 @@ export default function App() {
                       </div>
                     </section>
 
+                    {/* Daily Habits Tracker */}
+                    <section className="bg-white p-6 rounded-[32px] border border-gray-100 shadow-xl">
+                      <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center gap-2 text-indigo-600 font-bold uppercase tracking-[0.2em] text-[12px]">
+                          <CheckCircle2 size={16} />
+                          <span>Daily Learning Habits</span>
+                        </div>
+                        <span className="text-xs font-bold text-slate-400 bg-slate-50 px-3 py-1 rounded-full border border-slate-100">
+                          Earn +10 XP each
+                        </span>
+                      </div>
+                      
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        {[
+                          { id: 'reading', label: 'Read 1 Chapter', icon: <BookOpen size={20} />, activeClasses: 'border-emerald-500 bg-emerald-50 text-emerald-900', iconActive: 'bg-emerald-500 text-white', textActive: 'text-emerald-600/80' },
+                          { id: 'problemSolving', label: 'Solve 5 Problems', icon: <Target size={20} />, activeClasses: 'border-blue-500 bg-blue-50 text-blue-900', iconActive: 'bg-blue-500 text-white', textActive: 'text-blue-600/80' },
+                          { id: 'notes', label: 'Review Notes', icon: <PenTool size={20} />, activeClasses: 'border-amber-500 bg-amber-50 text-amber-900', iconActive: 'bg-amber-500 text-white', textActive: 'text-amber-600/80' }
+                        ].map(habit => {
+                          const today = new Date().toISOString().split('T')[0];
+                          const isCompleted = profile.dailyHabits?.date === today && profile.dailyHabits[habit.id as keyof typeof profile.dailyHabits];
+                          
+                          return (
+                            <button
+                              key={habit.id}
+                              onClick={() => toggleHabit(habit.id as 'reading' | 'problemSolving' | 'notes')}
+                              className={`flex items-center gap-4 p-4 rounded-2xl border-2 transition-all text-left ${isCompleted ? habit.activeClasses : 'border-slate-100 bg-white hover:border-slate-200 text-slate-700'}`}
+                            >
+                              <div className={`p-3 rounded-full ${isCompleted ? habit.iconActive : 'bg-slate-100 text-slate-400'}`}>
+                                {isCompleted ? <CheckCircle2 size={20} /> : habit.icon}
+                              </div>
+                              <div>
+                                <p className={`font-bold text-sm ${isCompleted ? '' : ''}`}>
+                                  {habit.label}
+                                </p>
+                                <p className={`text-xs ${isCompleted ? habit.textActive : 'text-slate-400'}`}>
+                                  {isCompleted ? 'Completed!' : 'Pending...'}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+
                     {/* Subject Progress Section */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       {Object.keys(ACADEMIC_MEMORY).filter(s => !s.includes('Booster')).slice(0, 2).map((subject) => {
@@ -2893,6 +2995,17 @@ export default function App() {
                     color="green"
                   />
                 </div>
+
+                {/* Interactive Flashcards */}
+                <div className="mt-12">
+                   <FlashcardDeck concepts={[
+                     {term: "Ohm's Law", definition: "At constant temperature, the current through an ideal resistor is directly proportional to the voltage across it. (V = IR)"},
+                     {term: "Mirror Formula", definition: "The equation relating object distance (u), image distance (v), and focal length (f) of a spherical mirror: 1/f = 1/v + 1/u"},
+                     {term: "Oxidation", definition: "The process of losing electrons or gaining oxygen during a chemical reaction."},
+                     {term: "Respiration", definition: "A biochemical process in which the cells of an organism obtain energy by combining oxygen and glucose, resulting in the release of carbon dioxide, water, and ATP."},
+                     {term: "Myopia", definition: "A vision condition where near objects are seen clearly, but distant objects appear blurred (Nearsightedness). Corrected using a concave lens."}
+                   ]} />
+                </div>
               </motion.div>
             )}
 
@@ -3159,6 +3272,127 @@ export default function App() {
           </motion.button>
         )}
       </div>
+
+      <AnimatePresence>
+        {isProgressOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }} 
+              animate={{ opacity: 1 }} 
+              exit={{ opacity: 0 }} 
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+              onClick={() => setIsProgressOpen(false)}
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative bg-white rounded-3xl shadow-2xl overflow-hidden w-full max-w-4xl max-h-[90vh] flex flex-col"
+            >
+              <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center">
+                    <Target size={20} />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-gray-900">Subject Mastery</h2>
+                    <p className="text-sm text-gray-500">Domain competency breakdown</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsProgressOpen(false)}
+                  className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 transition-colors"
+                >
+                  <MultiplyIcon size={20} />
+                </button>
+              </div>
+              
+              <div className="p-6 overflow-y-auto flex-1 grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <div className="flex flex-col items-center justify-center bg-gray-50 rounded-2xl p-6 min-h-[400px]">
+                  <h3 className="text-sm font-bold uppercase tracking-widest text-gray-400 mb-6 w-full text-center">Competency Radar</h3>
+                  <ResponsiveContainer width="100%" height={300}>
+                    <RadarChart cx="50%" cy="50%" outerRadius="80%" data={[
+                      { subject: 'Maths', A: 85, fullMark: 100 },
+                      { subject: 'Physics', A: 65, fullMark: 100 },
+                      { subject: 'Chemistry', A: 90, fullMark: 100 },
+                      { subject: 'Biology', A: 75, fullMark: 100 },
+                    ]}>
+                      <PolarGrid stroke="#e5e7eb" />
+                      <PolarAngleAxis dataKey="subject" tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 600 }} />
+                      <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fill: '#9ca3af', fontSize: 10 }} />
+                      <Radar name="Mastery" dataKey="A" stroke="#4f46e5" fill="#4f46e5" fillOpacity={0.4} />
+                      <Tooltip 
+                         contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
+                         itemStyle={{ color: '#4f46e5', fontWeight: 600 }}
+                      />
+                    </RadarChart>
+                  </ResponsiveContainer>
+                </div>
+                
+                <div className="flex flex-col gap-6">
+                  <div>
+                    <h3 className="text-lg font-bold text-gray-900 mb-2">Targeted Revision</h3>
+                    <p className="text-sm text-gray-500">Based on your recent performance, here are the areas that need the most attention.</p>
+                  </div>
+                  
+                  <div className="space-y-4">
+                    <div className="bg-red-50 border border-red-100 rounded-2xl p-4 flex gap-4 items-start">
+                      <div className="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center flex-shrink-0 text-red-600">
+                        <Zap size={16} />
+                      </div>
+                      <div>
+                        <h4 className="font-bold text-red-900 mb-1">Physics: Electricity</h4>
+                        <p className="text-sm text-red-700/80 mb-3">Your score in circuit problems has been consistently below 70%.</p>
+                        <button 
+                          onClick={() => {
+                            setIsProgressOpen(false);
+                            setView('dashboard');
+                            setSelectedSubject('Science');
+                          }}
+                          className="text-xs font-bold text-red-600 bg-red-100/50 px-3 py-1.5 rounded-lg hover:bg-red-100 transition-colors"
+                        >
+                          Review Topic →
+                        </button>
+                      </div>
+                    </div>
+                    
+                    <div className="bg-orange-50 border border-orange-100 rounded-2xl p-4 flex gap-4 items-start">
+                      <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center flex-shrink-0 text-orange-600">
+                        <TrendingUp size={16} />
+                      </div>
+                      <div>
+                        <h4 className="font-bold text-orange-900 mb-1">Biology: Life Processes</h4>
+                        <p className="text-sm text-orange-700/80 mb-3">Almost mastered, but needs review on specific terminology.</p>
+                        <button 
+                          onClick={() => {
+                            setIsProgressOpen(false);
+                            setView('dashboard');
+                            setSelectedSubject('Science');
+                          }}
+                          className="text-xs font-bold text-orange-600 bg-orange-100/50 px-3 py-1.5 rounded-lg hover:bg-orange-100 transition-colors"
+                        >
+                          Practice Flashcards →
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div className="mt-auto bg-slate-900 rounded-2xl p-6 text-white relative overflow-hidden group">
+                    <div className="absolute right-0 top-0 w-32 h-32 bg-blue-500 rounded-full blur-3xl opacity-20 group-hover:opacity-40 transition-opacity" />
+                    <h4 className="font-bold mb-2 flex items-center gap-2 text-lg">
+                      <Brain size={20} className="text-blue-400" />
+                      Nagaraj Insight
+                    </h4>
+                    <p className="text-sm text-slate-300 leading-relaxed">
+                      "Your Chemistry fundamentals are rock solid. Let's redirect some of that study time towards Physics problem-solving to balance out your overall academic profile."
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -3255,4 +3489,136 @@ function BoosterSection({ title, items, icon, color }: { title: string, items: s
       </div>
     </div>
   );
+}
+
+function FlashcardDeck({ concepts }: { concepts: {term: string, definition: string}[] }) {
+  const [currentIndex, setCurrentIndex] = React.useState(0);
+  const [isFlipped, setIsFlipped] = React.useState(false);
+  const [understanding, setUnderstanding] = React.useState<Record<number, 'got_it' | 'review' | null>>({});
+
+  if (!concepts || concepts.length === 0) return null;
+
+  const currentConcept = concepts[currentIndex];
+
+  const nextCard = () => {
+    setIsFlipped(false);
+    if (currentIndex < concepts.length - 1) {
+      setCurrentIndex(currentIndex + 1);
+    }
+  };
+
+  const prevCard = () => {
+    setIsFlipped(false);
+    if (currentIndex > 0) {
+      setCurrentIndex(currentIndex - 1);
+    }
+  };
+
+  const markUnderstanding = (status: 'got_it' | 'review') => {
+    setUnderstanding(prev => ({ ...prev, [currentIndex]: status }));
+    setTimeout(nextCard, 300); // Auto-advance after marking
+  };
+
+  const progress = Math.round((Object.keys(understanding).length / concepts.length) * 100);
+
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 p-8 shadow-sm flex flex-col items-center mx-auto w-full">
+      <div className="w-full flex justify-between items-center mb-6">
+         <div className="text-sm font-bold text-indigo-500 uppercase tracking-wider flex items-center gap-2">
+           <Brain size={18} />
+           Concept Flashcards
+         </div>
+         <div className="text-sm font-medium text-slate-400 bg-slate-100 px-3 py-1 rounded-full">
+           {currentIndex + 1} / {concepts.length}
+         </div>
+      </div>
+      
+      {/* Progress bar */}
+      <div className="w-full bg-slate-100 h-2 rounded-full mb-8 overflow-hidden">
+         <div className="bg-indigo-500 h-full transition-all duration-500" style={{ width: `${progress}%` }} />
+      </div>
+
+      <div 
+        className="w-full min-h-[300px] cursor-pointer group relative"
+         onClick={() => setIsFlipped(!isFlipped)}
+         style={{ perspective: 1000 }}
+      >
+        <motion.div 
+          className="w-full h-full relative"
+          style={{ transformStyle: 'preserve-3d' }}
+          animate={{ rotateX: isFlipped ? 180 : 0 }}
+          transition={{ duration: 0.6, type: "spring", stiffness: 260, damping: 20 }}
+        >
+           {/* Front */}
+           <div 
+             className="absolute inset-0 bg-slate-50 border-2 border-slate-100 rounded-3xl flex flex-col items-center justify-center p-8 shadow-inner group-hover:border-indigo-100 transition-colors"
+             style={{ backfaceVisibility: 'hidden' }}
+           >
+              <h3 className="text-3xl md:text-4xl font-serif font-bold text-slate-800 text-center">{currentConcept.term}</h3>
+              <p className="absolute bottom-8 text-xs font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2 animate-pulse">
+                Click to reveal
+              </p>
+           </div>
+           
+           {/* Back */}
+           <div 
+             className="absolute inset-0 bg-indigo-600 border-2 border-indigo-500 rounded-3xl flex items-center justify-center p-8 shadow-xl" 
+             style={{ transform: "rotateX(180deg)", backfaceVisibility: 'hidden' }}
+           >
+              <p className="text-xl md:text-2xl text-white text-center font-medium leading-relaxed">{currentConcept.definition}</p>
+           </div>
+        </motion.div>
+      </div>
+
+      {isFlipped ? (
+        <motion.div 
+           initial={{ opacity: 0, y: 10 }}
+           animate={{ opacity: 1, y: 0 }}
+           className="mt-8 flex gap-4 w-full justify-center"
+        >
+          <button 
+             onClick={(e) => { e.stopPropagation(); markUnderstanding('review'); }}
+             className={`px-6 py-4 rounded-2xl font-bold flex items-center gap-2 transition-all flex-1 justify-center ${understanding[currentIndex] === 'review' ? 'bg-orange-100 text-orange-700 ring-2 ring-orange-400 shadow-inner' : 'bg-white text-slate-600 hover:bg-orange-50 hover:text-orange-600 border border-slate-200 hover:border-orange-200 hover:shadow-md'}`}
+          >
+             <RefreshCw size={20} />
+             Needs Review
+          </button>
+          <button 
+             onClick={(e) => { e.stopPropagation(); markUnderstanding('got_it'); }}
+             className={`px-6 py-4 rounded-2xl font-bold flex items-center gap-2 transition-all flex-1 justify-center ${understanding[currentIndex] === 'got_it' ? 'bg-emerald-100 text-emerald-700 ring-2 ring-emerald-400 shadow-inner' : 'bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-600 border border-slate-200 hover:border-emerald-200 hover:shadow-md'}`}
+          >
+             <CheckCircle2 size={20} />
+             Got It
+          </button>
+        </motion.div>
+      ) : (
+        <div className="mt-8 h-[60px]" /> /* Placeholder space to prevent jump */
+      )}
+
+      <div className="flex items-center gap-6 mt-6 w-full justify-between">
+         <button 
+           onClick={prevCard}
+           disabled={currentIndex === 0}
+           className="p-4 disabled:opacity-30 hover:bg-slate-100 rounded-2xl transition-colors text-slate-500 hover:text-slate-900 border border-transparent hover:border-slate-200"
+         >
+           <ChevronLeft size={24} />
+         </button>
+         <div className="flex gap-2 bg-slate-50 p-3 rounded-full border border-slate-100 overflow-x-auto max-w-[200px] no-scrollbar">
+            {concepts.map((_, idx) => (
+              <div 
+                key={idx} 
+                className={`w-3 h-3 flex-shrink-0 rounded-full transition-colors ${idx === currentIndex ? 'bg-indigo-500 scale-125' : understanding[idx] === 'got_it' ? 'bg-emerald-400' : understanding[idx] === 'review' ? 'bg-orange-400' : 'bg-slate-200'}`} 
+              />
+            ))}
+         </div>
+         <button 
+           onClick={nextCard}
+           disabled={currentIndex === concepts.length - 1}
+           className="p-4 disabled:opacity-30 hover:bg-slate-100 rounded-2xl transition-colors text-slate-500 hover:text-slate-900 border border-transparent hover:border-slate-200"
+         >
+           <ChevronRight size={24} />
+         </button>
+      </div>
+    </div>
+  )
 }

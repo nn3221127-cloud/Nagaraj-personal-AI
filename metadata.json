@@ -1,5 +1,6 @@
 {
-  "name": "Nagaraj's personal AI",
-  "description": "Complete Academic Core Intelligence System for Maths and Science, featuring LBA and Exam Boosters.",
-  "requestFramePermissions": []
+  "name": "Nagaraj Personal AI",
+  "description": "Complete Academic Core System.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,6 +1,7 @@
 export interface Topic {
   Subtopics: string[];
   LBA: string[];
+  DetailedOverview?: string;
 }
 
 export interface Chapter {
@@ -18,13 +19,9 @@ export interface ExamBooster {
 }
 
 export interface AcademicMemory {
-  Maths: Chapter;
-  Science: {
-    Physics: Chapter;
-    Chemistry: Chapter;
-    Biology: Chapter;
-  };
-  Science_Exam_Booster: ExamBooster;
+  [subjectName: string]: {
+    [chapterName: string]: Topic;
+  } | any;
 }
 
 export interface DisplayOnlyTopic {

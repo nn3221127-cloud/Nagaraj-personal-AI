@@ -32,3 +32,35 @@ body {
   backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
+
+/* Markdown Overrides */
+.prose blockquote {
+  border-left-color: #2563eb !important;
+  font-style: italic;
+  color: #4b5563 !important;
+  background: #f3f4f6;
+  padding: 0.5rem 1rem !important;
+  border-radius: 0 0.5rem 0.5rem 0;
+  margin: 1.5rem 0 !important;
+}
+
+.prose h1, .prose h2, .prose h3 {
+  color: #111827 !important;
+  margin-top: 1.5rem !important;
+  margin-bottom: 0.75rem !important;
+  font-weight: 700 !important;
+}
+
+.prose p {
+  margin-bottom: 1rem !important;
+  line-height: 1.7 !important;
+}
+
+.prose ul, .prose ol {
+  margin-top: 0.5rem !important;
+  margin-bottom: 1rem !important;
+}
+
+.prose li {
+  margin-bottom: 0.25rem !important;
+}
